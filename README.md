@@ -104,4 +104,3 @@ If your AFM loses its leading zero in Excel, import the file with **Data → Fro
 - 🧠 [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) to read the receipts
 - 📋 [Pydantic](https://github.com/pydantic/pydantic) to keep Claude's answers in the right format
 - 🖼️ [Pillow](https://github.com/python-pillow/Pillow) for the photos and the background
-# Receipt-Reader

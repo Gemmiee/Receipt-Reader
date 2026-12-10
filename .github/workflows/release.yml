@@ -1,0 +1,70 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: Receipt-Reader-windows.exe
+            built: dist/Receipt-Reader.exe
+          - os: ubuntu-22.04
+            artifact: Receipt-Reader-linux
+            built: dist/Receipt-Reader
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.22.3
+
+      - name: Build with PyInstaller
+        run: >
+          pyinstaller --noconfirm --onefile --windowed
+          --name Receipt-Reader
+          --add-data "images:images"
+          --hidden-import PIL._tkinter_finder
+          --collect-data customtkinter
+          receipt_reader.py
+
+      - name: Rename for upload
+        shell: bash
+        run: mv "${{ matrix.built }}" "${{ matrix.artifact }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.artifact }}
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Receipt-Reader-windows.exe
+            Receipt-Reader-linux
+          generate_release_notes: true
