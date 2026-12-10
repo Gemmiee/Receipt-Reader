@@ -4,6 +4,7 @@ __pycache__/
 venv/
 .venv/
 receipts.json
+yum.py
 
 # PyInstaller build output
 build/

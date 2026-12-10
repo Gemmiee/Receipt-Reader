@@ -17,7 +17,7 @@ from pydantic import BaseModel
 ctk.set_appearance_mode("light")
 ctk.set_default_color_theme("blue")
 
-# ------------------ colors ------------------
+# ----------------- colors --------------------
 
 HONEY = "#fbc36b"
 ORANGE = "#df8f00"
@@ -36,8 +36,6 @@ app.resizable(False, False)                                     # fixed window s
 app.configure(fg_color=BG)
 
 
-
-
 fields = {
     "store": "Store",
     "afm": "AFM",
@@ -48,6 +46,11 @@ fields = {
 }
 
 categories = ["Food", "Fuel", "Supermarket", "Dining", "Bills", "Other"]
+money = ["net", "vat", "total"]                                 # fields that hold prices and not text
+
+
+
+# --------------------------------------------------------
 
 
 folder = os.path.dirname(os.path.abspath(__file__))             # the folder receipt_reader.py is in (where the images are)
@@ -70,9 +73,7 @@ if os.path.exists(receipts_file):
         receipts = json.load(f)
 
 
-
-
-# ------------------ AI ------------------
+# -------------------- AI part ------------------------
 
 client = anthropic.Anthropic()
 MODEL = "claude-opus-5-5"
@@ -101,7 +102,6 @@ class Receipt(BaseModel):
 
 
 
-
 def ask_claude(data):
     photo = {"type": "image",                               # the type is a picture
              "source": {                                    # and heres where to find it:
@@ -123,8 +123,8 @@ def ask_claude(data):
 
 
 
+# --------------------- functions for the ui ----------------------------
 
-# ------------------ functions ------------------
 
 # gives back the photo (for the preview) and the same photo as base64 text (for claude)
 def load_image(path):
@@ -148,25 +148,15 @@ def open_receipt():
     if not path:
         return
 
-    try:
-        img, data = load_image(path)
-    except Exception as e:
-        print(e)
-        lbl_status.configure(text="Can't open that photo, try another one!")
-        return
-
+    img, data = load_image(path)
 
     # make it fit in the 300x400 box without stretching it
     scale = min(280 / img.width, 380 / img.height)
     preview = ctk.CTkImage(img, size=(int(img.width * scale), int(img.height * scale)))
     lbl_img.configure(image=preview, text="")
     
-    #clear_form()                                                # so the old receipt's data doesn't stay next to the new photo
+    #clear_form()
 
-
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        lbl_status.configure(text="No API key found! Set ANTHROPIC_API_KEY first.")
-        return
 
     btn_open.configure(state="disabled")
     btn_save.configure(state="disabled")                        # no saving while claude is still reading
@@ -187,16 +177,9 @@ def get_receipt(data, result):
         result["receipt"] = ask_claude(data)
         if not result["receipt"]:
             result["error"] = "Claude couldn't read that one, try another photo!"
-    except anthropic.AuthenticationError:
-        result["error"] = "Your API key doesn't work."
-    except anthropic.RateLimitError:
-        result["error"] = "Too many requests, wait a bit."
-    except anthropic.APIConnectionError:
-        result["error"] = "Can't reach Claude, check your internet."
-    except Exception as e:
-        print(e)
-        result["error"] = "Something went wrong, try again!"
-
+    except Exception as e:                                      # no api key, no internet, etc.
+        print(e)                                                # the real reason shows up in the terminal
+        result["error"] = "Something went wrong! Check your API key."
 
 
 
@@ -216,11 +199,9 @@ def wait_for_claude(thread, result):
     lbl_status.configure(text="Done! Check the data before you save.")
 
 
-
-
 # helps empty the entires that were filled from the older receipts
 def clear_form():
-    for key in fields:                          # for every key inside fields, aka "Store", "AFM". "Date", ...
+    for key in fields:                                                  # for every key inside fields, aka "Store", "AFM". "Date", ...
         entries[key].delete(0, "end")
     cb_category.set("Other")
     txt_products.delete("1.0", "end")
@@ -230,12 +211,11 @@ def clear_form():
 def show_receipt(receipt):
     clear_form()
 
-    entries["store"].insert(0, receipt.store)
-    entries["afm"].insert(0, receipt.afm)
-    entries["date"].insert(0, receipt.date)
-    entries["net"].insert(0, f"{receipt.net:.2f}")              # .2f = always 2 decimals
-    entries["vat"].insert(0, f"{receipt.vat:.2f}")
-    entries["total"].insert(0, f"{receipt.total:.2f}")
+    for key in fields:
+        value = getattr(receipt, key)                           # same as receipt.store, receipt.afm, ... but with the key's name
+        if key in money:
+            value = f"{value:.2f}"                              # .2f = always 2 decimals
+        entries[key].insert(0, value)
     cb_category.set(receipt.category)
 
     for product in receipt.products:
@@ -243,14 +223,14 @@ def show_receipt(receipt):
 
 
 
-# ------------------ save receipts ------------------
 
+
+# --------------------- save receipts ------------------------
 
 
 # entries from our tkinter form gives us back answers only in string, so in order to make the total from our products we needs to make them in float aka numbers
 def to_number(text):
     return float(text.replace(",", "."))
-
 
 
 # turns the lines of the products box into a list of dictionaries
@@ -265,36 +245,29 @@ def read_products():
 
 
 
-
 def save_receipt():
-    if not entries["store"].get().strip():                                      # if the "store" entry is empty, there is nothing to save
-        lbl_status.configure(text="Nothing to save! The store is empty.")
-        return
-
-
+    receipt = {}
     try:
-        receipt = {                                                             # we read the boxes and not claude's form, so that our corrections count
-            "store": entries["store"].get().strip(),
-            "afm": entries["afm"].get().strip(),
-            "date": entries["date"].get().strip(),
-            "net": to_number(entries["net"].get()),
-            "vat": to_number(entries["vat"].get()),
-            "total": to_number(entries["total"].get()),
-            "category": cb_category.get(),                                      # get the store category
-            "products": read_products(),
-        }
-    except ValueError:                                                          # a price isn't a number, or a product line has no " - ", aka just error check since the products entry can be edited by the user as well
-        lbl_status.configure(text="Check the prices! Products should look like: Milk - 1.50")
+        for key in fields:
+            text = entries[key].get().strip()
+            if key in money:
+                receipt[key] = to_number(text)
+            else:
+                receipt[key] = text
+        receipt["category"] = cb_category.get()
+        receipt["products"] = read_products()
+    except ValueError:                                                          # a price isn't a number (or is empty), or a product line has no " - "
+        lbl_status.configure(text="Fill in the prices! Products should look like: Milk - 1.50")
         return
 
     receipts.append(receipt)                                                    # add the receipt in our list
     write_json(receipts_file)                                                   # write a json named "receipts"
     update_total()                                                              # and update the total
 
+
     clear_form()                                                                # then clear the form, so we can input the next one
     lbl_img.configure(image="", text="No receipt yet")
     lbl_status.configure(text=f"Saved: {receipt['store']}")
-
 
 
 
@@ -308,14 +281,11 @@ def update_total():
 
 # deletes every saved receipt, so we ask first
 def clear_receipts():
-    if not receipts:
-        lbl_status.configure(text="There are no receipts to clear!")
-        return
-
     sure = messagebox.askyesno("Clear Receipts",
                                f"Delete all {len(receipts)} saved receipts?\nExport them first if you want to keep them!")
     if not sure:                                                                # pressed "No"
         return
+
 
     receipts.clear()                                                            # empty the list (the same list, so every function sees it)
     write_json(receipts_file)                                                   # save the empty list, or they'd come back next time
@@ -324,14 +294,12 @@ def clear_receipts():
 
 
 
+
+
 # ----------------------- EXPORT CSV AND JSON PART --------------------------
 
 
 def export():
-    if not receipts:                                                            # if the receipts list is empty, there is nothing to export
-        lbl_status.configure(text="No saved receipts to export yet!")
-        return
-
     file_type = btn_format.get()                                                # get "JSON" or "CSV" from the segmented button
     ending = "." + file_type.lower()                                            # ".json" or ".csv"
     path = filedialog.asksaveasfilename(title="Export Receipts",
@@ -350,8 +318,7 @@ def export():
         else:                                                                   # or wishes to export in CSV!
             write_csv(path)
     
-    except OSError as e:                                                        # in case the file is still open in excel
-        print(e)
+    except OSError:                                                             # in case the file is still open in excel
         lbl_status.configure(text="Can't save there! Is the file open somewhere else?")
         return
 
@@ -359,11 +326,9 @@ def export():
 
 
 
-
 def write_json(path):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(receipts, f, ensure_ascii=False, indent=4)                    # ensure_ascii=False keeps the greek letters readable
-
 
 
 
@@ -379,22 +344,20 @@ def write_csv(path):
             for product in receipt["products"]:
                 products.append(f"{product['name']}: {product['price']}")
 
-            writer.writerow([
-                receipt["store"],
-                receipt["afm"],
-                receipt["date"],
-                (receipt["net"]),
-                (receipt["vat"]),
-                (receipt["total"]),
-                receipt["category"],
-                " | ".join(products),                                   # all the products in one cell
-            ])
+            row = []
+            for key in fields:                                          # store, afm, date, net, vat, total
+                row.append(receipt[key])
+            row.append(receipt["category"])
+            row.append(" | ".join(products))                            # all the products in one cell
+            writer.writerow(row)
 
 
 
 
 
-# ------------------ widgets/ UI ------------------
+
+
+# ---------------------- CUSTOM TKINTER UI ------------------------------
 
 img_bg = ctk.CTkImage(Image.open(os.path.join(folder, "images", "bg.png")), size=(860, 720))
 lbl_bg = ctk.CTkLabel(app, image=img_bg, text="")                                               # load the background
@@ -415,8 +378,6 @@ tk_main.pack()
 
 
 
-
-
 # ------------------ LEFT CARD: the photo ------------------
 
 tk_photo = ctk.CTkFrame(tk_main, fg_color=WHITE,
@@ -428,7 +389,6 @@ tk_photo.pack(side="left", padx=(0,20))
 tk_photo.pack_propagate(False)                                  # keeps the card size we gave above
 
 
-
 lbl_img = ctk.CTkLabel(tk_photo, text="No receipt yet",         # the photo will go in here
                        font=("Arial", 16, "italic"),
                        text_color=RUST,
@@ -436,7 +396,6 @@ lbl_img = ctk.CTkLabel(tk_photo, text="No receipt yet",         # the photo will
                        width=300,
                        height=400)
 lbl_img.pack(pady=(20,15))
-
 
 
 btn_open = ctk.CTkButton(tk_photo, text="Open Receipt",
@@ -453,22 +412,23 @@ btn_open.pack()
 
 
 
+# ---------------- RIGHT CARD aka the receipt data ------------------
 
 
-# ------------------ RIGHT CARD aka the receipt data ------------------
-
-
-tk_form = ctk.CTkFrame(tk_main, fg_color=PAPER,                 # the labels copy this color, so they blend in with the paper
+tk_form = ctk.CTkFrame(tk_main, fg_color=PAPER,
                        corner_radius=0,
                        width=440,
                        height=500)
 tk_form.pack(side="left")
-tk_form.grid_propagate(False)                                   # same as pack_propagate, but this card uses grid
+tk_form.grid_propagate(False)
+
 
 
 img_paper = ctk.CTkImage(Image.open(os.path.join(folder, "images", "paper.png")), size=(440, 500))
-lbl_paper = ctk.CTkLabel(tk_form, image=img_paper, text="")     # made first, so everything else sits on top of it
+lbl_paper = ctk.CTkLabel(tk_form, image=img_paper, text="")
 lbl_paper.place(x=0, y=0)
+
+
 
 
 entries = {}                                                    # key -> its entry box
@@ -479,6 +439,7 @@ for row, key in enumerate(fields):
                              font=("Courier", 16),
                              text_color=BROWN)
     lbl_field.grid(row=row, column=0, padx=(20,10), pady=(20 if row == 0 else 4, 4), sticky="w")
+
 
     entry = ctk.CTkEntry(tk_form,
                          font=("Arial", 16),
@@ -502,7 +463,7 @@ lbl_category.grid(row=6, column=0, padx=(20,10), pady=4, sticky="w")
 
 cb_category = ctk.CTkComboBox(tk_form,
                               values=categories,
-                              state="readonly",                 # pick from the list, no typing
+                              state="readonly",
                               font=("Arial", 16),
                               dropdown_font=("Arial", 14),
                               text_color=BROWN,
@@ -556,9 +517,7 @@ btn_save.grid(row=8, column=0, columnspan=2, padx=(20,0), pady=(8,0))
 
 
 
-
-
-# ------------------ BOTTOM BAR: total and export ------------------
+# ------------------ BOTTOM BAR total and export -------------------
 
 
 tk_bottom = ctk.CTkFrame(app, fg_color=HONEY,
